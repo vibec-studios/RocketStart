@@ -113,6 +113,11 @@ public final class MenuFirst {
     }
 
     /** True exactly once, inside the first client reload, if the listener list may be split. */
+    /** True while the deferred part of the first resource load still runs after the main menu. */
+    public static boolean backgroundBusy() {
+        return "läuft".equals(status);
+    }
+
     public static boolean consumeArmed() {
         if (!armed) return false;
         armed = false;

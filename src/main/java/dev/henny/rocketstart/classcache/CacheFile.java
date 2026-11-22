@@ -57,6 +57,25 @@ final class CacheFile {
         this.data = data;
     }
 
+    /** The key digest of a cache file from its header alone, or null if the header is unreadable. */
+    static byte[] peekKey(Path path) {
+        try (FileChannel channel = FileChannel.open(path, StandardOpenOption.READ)) {
+            ByteBuffer head = ByteBuffer.allocate(HEADER_SIZE);
+            while (head.hasRemaining() && channel.read(head) >= 0) {
+                // read the whole header
+            }
+            if (head.hasRemaining()) return null;
+            head.flip();
+            if (head.getInt() != MAGIC || head.getInt() != VERSION) return null;
+            head.getLong();
+            byte[] key = new byte[32];
+            head.get(key);
+            return key;
+        } catch (IOException | RuntimeException error) {
+            return null;
+        }
+    }
+
     static CacheFile open(Path path) throws IOException {
         try (FileChannel channel = FileChannel.open(path, StandardOpenOption.READ)) {
             long size = channel.size();

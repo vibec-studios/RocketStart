@@ -32,21 +32,48 @@ final class CacheStore {
     record Loaded(CacheFile file, String reason) {}
 
     /**
-     * Opens the newest cache file and validates it against the current key and fingerprints. Deletes every other
-     * generation and leftover temporary files.
+     * Generations kept on disk. A pack whose mod set flips between starts (two jars with the same mod id, of which
+     * Fabric picks either) then finds a matching cache for each variant instead of re-recording every other start.
+     */
+    private static final int KEEP = 4;
+
+    /**
+     * Opens the newest cache file whose key matches (or the newest one, to report the difference) and validates it
+     * against the current fingerprints. Deletes generations beyond the newest {@link #KEEP} and leftover temporary
+     * files.
      */
     Loaded load(byte[] keyDigest, List<String> keyLines, List<Fingerprint> fingerprints, ToLongFunction<String> hasher) {
         List<Path> files = generations();
+        Path matching = null;
+        for (Path file : files) {
+            if (Arrays.equals(CacheFile.peekKey(file), keyDigest)) {
+                matching = file;
+                break;
+            }
+        }
         CacheFile opened = null;
         String reason = files.isEmpty() ? "noch kein Cache vorhanden" : null;
-        for (Path file : files) {
+        List<Path> candidates = new ArrayList<>(files);
+        if (matching != null) {
+            candidates.remove(matching);
+            candidates.add(0, matching);
+        }
+        int kept = 0;
+        for (Path file : candidates) {
             if (opened == null) {
                 try {
                     opened = CacheFile.open(file);
+                    kept++;
                     continue;
                 } catch (IOException | RuntimeException error) {
                     reason = "Cache-Datei unlesbar (" + error.getMessage() + ")";
+                    deleteQuietly(file);
+                    continue;
                 }
+            }
+            if (kept < KEEP) {
+                kept++;
+                continue;
             }
             deleteQuietly(file);
         }

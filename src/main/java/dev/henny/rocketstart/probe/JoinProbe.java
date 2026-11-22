@@ -54,7 +54,13 @@ public final class JoinProbe {
     private static final List<Map<String, Object>> stalls = new ArrayList<>();
     private static final List<String> events = new ArrayList<>();
 
-    private enum State { IDLE, WAIT_MENU, CONNECTING, IN_GAME, SCREEN_OPEN, LEAVING, DONE }
+    private enum State { IDLE, WAIT_MENU, CONNECTING, IN_GAME, SCREEN_OPEN, RELOADING, LEAVING, DONE }
+
+    /** Reload benchmark ({@code autoreload=N}): timings of the finished reloads. */
+    private static final List<Long> reloadTimes = new ArrayList<>();
+    private static int reloadsLeft;
+    private static long reloadStart;
+    private static volatile long reloadDone;
 
     private static State state = State.IDLE;
     private static long stateSince;
@@ -71,7 +77,7 @@ public final class JoinProbe {
             clientThread = Thread.currentThread();
             startWatchdog();
             if (config.getProperty("autojoin") != null || config.getProperty("autoworld") != null
-                    || config.getProperty("autoscreen") != null) setState(State.WAIT_MENU, now);
+                    || config.getProperty("autoscreen") != null || config.getProperty("autoreload") != null) setState(State.WAIT_MENU, now);
         }
         Screen screen = screen(minecraft);
         String name = screen == null ? (minecraft.level == null ? "-" : "Spiel") : screen.getClass().getSimpleName();
@@ -85,10 +91,18 @@ public final class JoinProbe {
     private static void autoJoin(Minecraft minecraft, Screen screen, long now) {
         switch (state) {
             case WAIT_MENU -> {
-                if (screen instanceof TitleScreen && !RocketStart.beforeMenu() && millis(now - stateSince) > 2000) {
+                if (screen instanceof TitleScreen && !RocketStart.beforeMenu() && millis(now - stateSince) > 2000
+                        && !dev.henny.rocketstart.reload.MenuFirst.backgroundBusy()) {
                     consumeConfig();
                     connectAt = now;
                     setState(State.CONNECTING, now);
+                    String reloads = config.getProperty("autoreload");
+                    if (reloads != null) {
+                        reloadsLeft = Integer.parseInt(reloads.trim());
+                        setState(State.RELOADING, now);
+                        startReload(minecraft);
+                        return;
+                    }
                     if ("packs".equals(config.getProperty("autoscreen", "").trim())) {
                         event("Öffne Ressourcenpaket-Bildschirm");
                         setState(State.SCREEN_OPEN, now);
@@ -134,6 +148,24 @@ public final class JoinProbe {
                     screen.onClose();
                 }
             }
+            case RELOADING -> {
+                if (reloadStart != 0 && reloadDone != 0) {
+                    long ms = millis(reloadDone - reloadStart);
+                    reloadTimes.add(ms);
+                    event("Reload " + reloadTimes.size() + " fertig nach " + ms + " ms");
+                    reloadStart = 0;
+                    reloadDone = 0;
+                    stateSince = now;
+                    if (--reloadsLeft <= 0) {
+                        setState(State.DONE, now);
+                        writeReport();
+                        if (Boolean.parseBoolean(config.getProperty("quitAfter", "false").trim())) minecraft.stop();
+                    }
+                } else if (reloadStart == 0
+                        && millis(now - stateSince) >= Long.parseLong(config.getProperty("reloadGapMs", "3000").trim())) {
+                    startReload(minecraft);
+                }
+            }
             case IN_GAME -> {
                 long stay = Long.parseLong(config.getProperty("leaveAfterMs", "3000").trim());
                 if (millis(now - stateSince) >= stay) leave(minecraft, now);
@@ -148,6 +180,26 @@ public final class JoinProbe {
             }
             default -> { }
         }
+    }
+
+    /** Starts one reload; with {@code reloadToggle=<pack id>} that pack is switched on or off first. */
+    private static void startReload(Minecraft minecraft) {
+        String toggle = config.getProperty("reloadToggle");
+        if (toggle != null) {
+            net.minecraft.server.packs.repository.PackRepository repository = minecraft.getResourcePackRepository();
+            List<String> selected = new ArrayList<>(repository.getSelectedIds());
+            boolean removed = selected.remove(toggle.trim());
+            if (!removed) selected.add(toggle.trim());
+            repository.setSelected(selected);
+            event((removed ? "Pack aus: " : "Pack an: ") + toggle.trim());
+        }
+        event("Starte Reload " + (reloadTimes.size() + 1));
+        reloadDone = 0;
+        reloadStart = System.nanoTime();
+        minecraft.reloadResourcePacks().whenComplete((ignored, error) -> {
+            if (error != null) event("Reload fehlgeschlagen: " + error);
+            reloadDone = System.nanoTime();
+        });
     }
 
     private static void leave(Minecraft minecraft, long now) {
@@ -285,6 +337,7 @@ public final class JoinProbe {
         synchronized (events) {
             report.put("ereignisse", new ArrayList<>(events));
         }
+        report.put("reloadsMs", new ArrayList<>(reloadTimes));
         synchronized (stalls) {
             report.put("haenger", new ArrayList<>(stalls));
             long total = 0;

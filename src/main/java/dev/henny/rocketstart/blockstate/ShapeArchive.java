@@ -61,10 +61,18 @@ public final class ShapeArchive {
     private static final String SWITCH = "rocketstart.shapeArchive";
     private static final boolean ENABLED = !"false".equalsIgnoreCase(System.getProperty(SWITCH));
     private static final int MAGIC = 0x52534641;
-    private static final int VERSION = 2;
+    private static final int VERSION = 3;
     private static final int FACES = 18;
     private static final int ALL_FACES = (1 << FACES) - 1;
     private static final int VERIFY_STEP = 50;
+    /**
+     * Mod block classes are archived too. Their shapes can depend on more than the mod versions in the fingerprint
+     * (a config file, say), so the first replayed state of every mod block is computed live and compared first; only
+     * a block whose check matches replays its other states.
+     */
+    private static final boolean MOD_CLASSES = !"false".equalsIgnoreCase(System.getProperty(SWITCH + ".modClasses"));
+    private static final AtomicInteger modChecked = new AtomicInteger();
+    private static final AtomicInteger modMismatched = new AtomicInteger();
 
     private static volatile CompletableFuture<Loaded> loading;
     private static volatile Mode mode = Mode.OFF;
@@ -116,6 +124,11 @@ public final class ShapeArchive {
             fingerprint = computeFingerprint();
             Path file = file();
             if (!Files.isRegularFile(file)) {
+                // No archive for this mod set: report the difference to the newest one.
+                List<Path> others = archives();
+                file = others.isEmpty() ? null : others.get(0);
+            }
+            if (file == null) {
                 mode = Mode.RECORD;
                 put("modus", "Aufnahme (kein Archiv)");
                 return null;
@@ -172,6 +185,8 @@ public final class ShapeArchive {
     public static synchronized Map<String, Object> reportSection() {
         Map<String, Object> section = new LinkedHashMap<>(report);
         section.put("wiedergegeben", replayedCount.get());
+        section.put("modBloeckeGeprueft", modChecked.get());
+        section.put("modBloeckeAbweichend", modMismatched.get());
         section.put("aufgenommen", recordedCount.get());
         return section;
     }
@@ -181,10 +196,20 @@ public final class ShapeArchive {
     /** First call in the cache constructor: the collision shape of the block. */
     public static VoxelShape blockCollision(Block block, BlockState state, java.util.function.Supplier<VoxelShape> original) {
         CURRENT.remove();
-        if (mode == Mode.OFF || BYPASS.get() != null || !LateBlockCaches.isVanillaClass(block)) return original.get();
+        if (mode == Mode.OFF || BYPASS.get() != null || !archived(block)) return original.get();
         if (mode == Mode.REPLAY) {
             Replay replay = replay(block);
             int index = replay == NO_REPLAY ? -1 : replay.index(state);
+            if (index >= 0 && replay.file.complete(index) && replay.check != Replay.OK) {
+                if (!replay.claimCheck()) return original.get();
+                // First state of a mod block: computed live and compared with the archive in fullBlock().
+                VoxelShape live = original.get();
+                Slot slot = new Slot(state, index, null, null);
+                slot.checking = replay;
+                slot.liveA = live;
+                CURRENT.set(slot);
+                return live;
+            }
             if (index >= 0 && replay.file.complete(index)) {
                 Slot slot = new Slot(state, index, replay, null);
                 VoxelShape shape = replay.shape(replay.file.shapeA[index]);
@@ -229,7 +254,11 @@ public final class ShapeArchive {
         if (slot == null || slot.state != state) return original.get();
         if (slot.replay != null) return slot.replay.shape(slot.replay.file.shapeC[slot.index]);
         VoxelShape shape = original.get();
-        slot.shapeC = shapeId(shape);
+        if (slot.checking != null) {
+            slot.liveC = shape;
+        } else {
+            slot.shapeC = shapeId(shape);
+        }
         return shape;
     }
 
@@ -239,6 +268,10 @@ public final class ShapeArchive {
         if (slot == null) return original.getAsBoolean();
         if (slot.replay != null) return slot.replay.file.full[slot.index] != 0;
         boolean result = original.getAsBoolean();
+        if (slot.checking != null) {
+            finishCheck(slot, result);
+            return result;
+        }
         if (slot.seen == ALL_FACES && slot.shapeA >= 0 && slot.shapeC >= 0) {
             Rec rec = slot.rec;
             rec.shapeA[slot.index] = slot.shapeA;
@@ -248,6 +281,34 @@ public final class ShapeArchive {
             recordedCount.incrementAndGet();
         }
         return result;
+    }
+
+    private static boolean archived(Block block) {
+        return MOD_CLASSES || LateBlockCaches.isVanillaClass(block);
+    }
+
+    /** Compares the live first state of a mod block with the archive and opens or closes the block for replay. */
+    private static void finishCheck(Slot slot, boolean full) {
+        Replay replay = slot.checking;
+        FileBlock file = replay.file;
+        int i = slot.index;
+        boolean same = slot.seen == ALL_FACES && file.sturdy[i] == slot.sturdy && (file.full[i] != 0) == full
+                && sameShape(slot.liveA, replay.loaded.encoded(file.shapeA[i]))
+                && sameShape(slot.liveC, replay.loaded.encoded(file.shapeC[i]));
+        modChecked.incrementAndGet();
+        replay.check = same ? Replay.OK : Replay.BAD;
+        if (!same && modMismatched.incrementAndGet() <= 5) {
+            LOGGER.info("[RocketStart] Formen-Archiv: {} weicht vom Archiv ab und rechnet live", slot.state.getBlock());
+        }
+    }
+
+    private static boolean sameShape(VoxelShape live, byte[] archived) {
+        if (live == null || archived == null) return false;
+        try {
+            return java.util.Arrays.equals(ShapeCodec.encode(live), archived);
+        } catch (RuntimeException error) {
+            return false;
+        }
     }
 
     // ---------------------------------------------------------------- recording
@@ -325,6 +386,7 @@ public final class ShapeArchive {
                 }
             }
             Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            prune();
             long took = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
             put("gespeichertMs", took);
             put("gespeichertBloecke", blocks);
@@ -357,6 +419,7 @@ public final class ShapeArchive {
             ambiguous |= AMBIGUOUS.contains(layout.key);
             if (file != null && !ambiguous && file.signature == layout.signature && file.size == layout.size) {
                 created = new Replay(layout, file, loaded);
+                if (!LateBlockCaches.isVanillaClass(block)) created.check = Replay.UNCHECKED;
             }
         }
         replay = REPLAYS.putIfAbsent(block, created);
@@ -417,11 +480,11 @@ public final class ShapeArchive {
         rebuildAll();
     }
 
-    /** Replaces the caches of all vanilla-class states with a live computation. */
+    /** Replaces the caches of all archived states with a live computation. */
     private static void rebuildAll() {
         List<BlockState> states = new ArrayList<>();
         for (Block block : net.minecraft.core.registries.BuiltInRegistries.BLOCK) {
-            if (LateBlockCaches.isVanillaClass(block)) states.addAll(block.getStateDefinition().getPossibleStates());
+            if (archived(block)) states.addAll(block.getStateDefinition().getPossibleStates());
         }
         BYPASS.set(Boolean.TRUE);
         try {
@@ -466,8 +529,50 @@ public final class ShapeArchive {
 
     // ---------------------------------------------------------------- file
 
+    /** Archives kept on disk, one per mod set (see the class cache: some packs flip between two mod sets). */
+    private static final int KEEP = 4;
+
+    private static Path directory() {
+        return FabricLoader.getInstance().getGameDir().resolve("rocketstart").resolve("blockshapes");
+    }
+
+    /** The archive of the current mod set. */
     private static Path file() {
-        return FabricLoader.getInstance().getGameDir().resolve("rocketstart").resolve("blockshapes").resolve("archive.bin");
+        long hash = 1125899906842597L;
+        String print = fingerprint == null ? "" : fingerprint;
+        for (int i = 0; i < print.length(); i++) hash = 31 * hash + print.charAt(i);
+        return directory().resolve("archive-" + Long.toHexString(hash) + ".bin");
+    }
+
+    /** All archives, newest first. */
+    private static List<Path> archives() {
+        List<Path> files = new ArrayList<>();
+        try (java.nio.file.DirectoryStream<Path> stream = Files.newDirectoryStream(directory(), "archive*.bin")) {
+            for (Path file : stream) files.add(file);
+        } catch (IOException | RuntimeException none) {
+            return files;
+        }
+        files.sort((a, b) -> Long.compare(modified(b), modified(a)));
+        return files;
+    }
+
+    private static long modified(Path file) {
+        try {
+            return Files.getLastModifiedTime(file).toMillis();
+        } catch (IOException error) {
+            return 0;
+        }
+    }
+
+    private static void prune() {
+        List<Path> files = archives();
+        for (int i = KEEP; i < files.size(); i++) {
+            try {
+                Files.deleteIfExists(files.get(i));
+            } catch (IOException ignored) {
+                // removed next time
+            }
+        }
     }
 
     private static Loaded read(Path file) throws IOException {
@@ -678,6 +783,10 @@ public final class ShapeArchive {
             this.blocks = blocks;
         }
 
+        byte[] encoded(int id) {
+            return id < 0 || id >= encoded.length ? null : encoded[id];
+        }
+
         VoxelShape shape(int id) {
             if (id < 0 || id >= encoded.length) return null;
             VoxelShape shape = shapes.get(id);
@@ -693,9 +802,21 @@ public final class ShapeArchive {
     }
 
     private static final class Replay {
+        static final int OK = 0;
+        static final int UNCHECKED = 1;
+        static final int CHECKING = 2;
+        static final int BAD = 3;
+
         final Layout layout;
         final FileBlock file;
         final Loaded loaded;
+        volatile int check = OK;
+
+        synchronized boolean claimCheck() {
+            if (check != UNCHECKED) return false;
+            check = CHECKING;
+            return true;
+        }
 
         Replay(Layout layout, FileBlock file, Loaded loaded) {
             this.layout = layout;
@@ -718,6 +839,9 @@ public final class ShapeArchive {
         final int index;
         final Replay replay;
         final Rec rec;
+        Replay checking;
+        VoxelShape liveA;
+        VoxelShape liveC;
         int shapeA = -1;
         int shapeC = -1;
         int sturdy;

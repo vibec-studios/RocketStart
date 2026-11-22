@@ -95,6 +95,7 @@ public final class FastAtlasUpload {
             int maxMipLevel, SpriteAccess access, Writer writer) {
         if (!enabled() || sprites.isEmpty() || maxMipLevel < 0) return null;
         if (!vanillaBlitShaders()) return null;
+        if (rocketLoadPrepared()) return null;
         long start = System.nanoTime();
         List<Rect> rects = new ArrayList<>(sprites.size());
         Set<TextureAtlasSprite> fast = Collections.newSetFromMap(new IdentityHashMap<>());
@@ -154,6 +155,42 @@ public final class FastAtlasUpload {
         return passed;
     }
 
+    private static final String ROCKETLOAD_ATLAS_MIXIN = "dev.henny.rocketload.mixin.TextureAtlasMixin";
+    private static volatile java.lang.invoke.MethodHandle rocketLoadActive;
+    /** 0 = not looked yet, 1 = no RocketLoad, 2 = RocketLoad with {@code active()}, 3 = older RocketLoad. */
+    private static volatile int rocketLoad;
+
+    /**
+     * True while RocketLoad uploads this atlas from scratch textures it prepared over several frames. An older
+     * RocketLoad without that query always counts as preparing.
+     */
+    private static boolean rocketLoadPrepared() {
+        if (rocketLoad == 0) {
+            int found;
+            try {
+                Class<?> type = Class.forName("dev.henny.rocketload.client.AtlasPreUpload", false,
+                        FastAtlasUpload.class.getClassLoader());
+                try {
+                    rocketLoadActive = java.lang.invoke.MethodHandles.publicLookup().findStatic(type, "active",
+                            java.lang.invoke.MethodType.methodType(boolean.class));
+                    found = 2;
+                } catch (ReflectiveOperationException old) {
+                    found = 3;
+                }
+            } catch (ClassNotFoundException | LinkageError absent) {
+                found = 1;
+            }
+            rocketLoad = found;
+        }
+        if (rocketLoad == 1) return false;
+        if (rocketLoad == 3) return true;
+        try {
+            return (boolean) rocketLoadActive.invokeExact();
+        } catch (Throwable error) {
+            return true;
+        }
+    }
+
     private static boolean audit() {
         try {
             Set<String> touching = new TreeSet<>();
@@ -161,6 +198,8 @@ public final class FastAtlasUpload {
             touching.addAll(InitCacheMixinAudit.touching(TextureAtlasSprite.class, METHODS));
             touching.addAll(InitCacheMixinAudit.touching(SpriteContents.class, METHODS));
             touching.removeIf(name -> name.startsWith("dev.henny.rocketstart."));
+            // RocketLoad only swaps in scratch textures it uploaded ahead of time; while it has some, we step back.
+            touching.remove(ROCKETLOAD_ATLAS_MIXIN);
             if (!touching.isEmpty()) {
                 foreignMixins.addAll(touching);
                 status = "aus (fremde Mixins im Atlas-Upload)";
