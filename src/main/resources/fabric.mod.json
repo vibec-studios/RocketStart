@@ -6,6 +6,11 @@
   "description": "Gets Minecraft to the main menu faster.",
   "authors": ["Henny"],
   "license": "MIT",
+  "icon": "assets/rocketstart/icon.png",
+  "contact": {
+    "sources": "https://github.com/vibec-studios/RocketStart",
+    "issues": "https://github.com/vibec-studios/RocketStart/issues"
+  },
   "environment": "client",
   "mixins": ["rocketstart.mixins.json", "rocketstart-classcache.mixins.json"],
   "depends": {

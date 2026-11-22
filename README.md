@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/icon.png" width="160" alt="RocketStart" style="image-rendering: pixelated"></p>
+
 # RocketStart
 
 RocketStart ist eine clientseitige Fabric-Mod für einen schnelleren Minecraft-Start bis zum bedienbaren Hauptmenü.
