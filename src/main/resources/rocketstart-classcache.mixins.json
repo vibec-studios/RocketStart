@@ -1,0 +1,9 @@
+{
+  "required": false,
+  "minVersion": "0.8",
+  "package": "dev.henny.rocketstart.classcache.mixin",
+  "plugin": "dev.henny.rocketstart.classcache.ClassCachePlugin",
+  "compatibilityLevel": "JAVA_21",
+  "client": ["ClassCacheMainMixin", "ClassCacheMenuMixin"],
+  "injectors": { "defaultRequire": 0 }
+}

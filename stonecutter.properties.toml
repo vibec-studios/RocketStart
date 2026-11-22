@@ -1,0 +1,23 @@
+mod.id = "rocketstart"
+mod.name = "RocketStart"
+mod.group = "dev.henny"
+mod.version = "0.2.4"
+
+deps.fabric_loader = "0.19.5"
+loomx.loom_version = "1.18-SNAPSHOT"
+
+["1.21.11"]
+mod.mc_compat = "1.21.11"
+mod.mc_releases = ["1.21.11"]
+
+["26.1.2"]
+mod.mc_compat = ">=26.1 <26.2"
+mod.mc_releases = ["26.1", "26.1.1", "26.1.2"]
+
+["26.2"]
+mod.mc_compat = "~26.2"
+mod.mc_releases = ["26.2"]
+
+["26.3"]
+mod.mc_compat = "~26.3"
+mod.mc_releases = ["26.3"]

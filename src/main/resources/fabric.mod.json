@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "id": "rocketstart",
+  "name": "RocketStart",
+  "version": "${version}",
+  "description": "Gets Minecraft to the main menu faster.",
+  "authors": ["Henny"],
+  "license": "MIT",
+  "environment": "client",
+  "mixins": ["rocketstart.mixins.json", "rocketstart-classcache.mixins.json"],
+  "depends": {
+    "fabricloader": ">=0.19.5",
+    "minecraft": "${minecraft}",
+    "java": ">=${java}"
+  }
+}

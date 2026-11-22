@@ -1,0 +1,14 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "dev.henny.rocketstart.mixin",
+  "compatibilityLevel": "JAVA_${java}",
+  "client": ["ClientMainMixin", "MinecraftMixin", "LoadingOverlayMixin", "TitleScreenMixin", "IndexedAssetSourceMixin", "SupportTypeMixin", "SpriteLoaderMixin",
+    "net.NetworkGuardMainMixin", "net.AnvianTelemetryMixin", "net.EuphoriaUpdateCheckMixin", "net.XaeroLibClientMixin", "net.XaeroHudModMixin", "net.XaeroWorldMapMixin", "net.XaeroHudEventsMixin", "net.XaeroMapEventsMixin",
+    "BackupConfirmScreenAccessor", "blockstate.BlocksInitCacheMixin", "blockstate.LateBlockCacheMixin", "blockstate.ShapeArchiveCacheMixin", "blockstate.VoxelShapeAccessor", "blockstate.ArrayVoxelShapeInvoker", "blockstate.CubeVoxelShapeInvoker", "blockstate.FireBlockBootstrapMixin", "blockstate.FerriteBlockStateCacheMixin", "blockstate.VoxelShapeFaceMixin",
+    "SpriteContentsMipCacheMixin", "FastAtlasUploadMixin", "AtlasSpriteAccessor", "SpriteContentsAccessor", "UnihexDefinitionCacheMixin", "ResourceCacheTickMixin", "GlxCpuInfoMixin",
+    "MenuFirstConnectMixin", "MenuFirstMinecraftMixin", "MenuFirstModelGuardMixin", "MenuFirstRealmsMixin", "MenuFirstReloadInstanceMixin",
+    "MenuFirstResourceManagerMixin", "MenuFirstScreenMixin", "SharedStateAccessor",
+    "ResourceLocatorFilesMixin"],
+  "injectors": { "defaultRequire": 1 }
+}
