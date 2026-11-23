@@ -9,6 +9,6 @@
     "SpriteContentsMipCacheMixin", "FastAtlasUploadMixin", "AtlasSpriteAccessor", "SpriteContentsAccessor", "UnihexDefinitionCacheMixin", "ResourceCacheTickMixin", "GlxCpuInfoMixin",
     "MenuFirstConnectMixin", "MenuFirstMinecraftMixin", "MenuFirstModelGuardMixin", "MenuFirstRealmsMixin", "MenuFirstReloadInstanceMixin",
     "MenuFirstResourceManagerMixin", "MenuFirstScreenMixin", "SharedStateAccessor",
-    "ResourceLocatorFilesMixin"],
+    "ResourceLocatorFilesMixin", "compat.ItemComponentModifyMixin", "compat.MoreCullingResetMixin"],
   "injectors": { "defaultRequire": 1 }
 }

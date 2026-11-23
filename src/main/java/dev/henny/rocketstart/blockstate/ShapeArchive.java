@@ -174,10 +174,17 @@ public final class ShapeArchive {
     public static CompletableFuture<Void> afterMenu() {
         Mode current = mode;
         if (current == Mode.RECORD && recordedCount.get() > 0) {
-            return CompletableFuture.runAsync(ShapeArchive::save, ShapeArchive::background);
+            return CompletableFuture.runAsync(() -> {
+                // Mod-class caches are built on their own thread; save only once they are all recorded.
+                LateBlockCaches.joinModThread(TimeUnit.MINUTES.toMillis(3));
+                save();
+            }, ShapeArchive::background);
         }
         if (current == Mode.REPLAY && replayedCount.get() > 0) {
-            CompletableFuture.runAsync(ShapeArchive::verify, ShapeArchive::background);
+            CompletableFuture.runAsync(() -> {
+                LateBlockCaches.joinModThread(TimeUnit.MINUTES.toMillis(3));
+                if (verify() && recordedCount.get() > 0) save();
+            }, ShapeArchive::background);
         }
         return CompletableFuture.completedFuture(null);
     }
@@ -210,6 +217,11 @@ public final class ShapeArchive {
                 CURRENT.set(slot);
                 return live;
             }
+            if (replay == NO_REPLAY && loaded() != null) {
+                // Not in the archive (a start that ended before all caches were built, a new block): record it,
+                // the archive is extended after the menu.
+                return recordCollision(block, state, original);
+            }
             if (index >= 0 && replay.file.complete(index)) {
                 Slot slot = new Slot(state, index, replay, null);
                 VoxelShape shape = replay.shape(replay.file.shapeA[index]);
@@ -225,7 +237,10 @@ public final class ShapeArchive {
             }
             return original.get();
         }
-        // Recording
+        return recordCollision(block, state, original);
+    }
+
+    private static VoxelShape recordCollision(Block block, BlockState state, java.util.function.Supplier<VoxelShape> original) {
         VoxelShape shape = original.get();
         Rec rec = record(block);
         int index = rec == null ? -1 : rec.index(state);
@@ -356,9 +371,30 @@ public final class ShapeArchive {
                 byte[] print = fingerprint.getBytes(java.nio.charset.StandardCharsets.UTF_8);
                 out.writeInt(print.length);
                 out.write(print);
-                List<byte[]> shapes;
+                // When extending a replayed archive its shapes keep their ids; new shapes are appended.
+                Loaded base = mode == Mode.REPLAY ? loaded() : null;
+                List<byte[]> shapes = new ArrayList<>();
+                Map<ByteBuffer, Integer> ids = new HashMap<>();
+                if (base != null) {
+                    for (byte[] shape : base.encoded) {
+                        ids.putIfAbsent(ByteBuffer.wrap(shape), shapes.size());
+                        shapes.add(shape);
+                    }
+                }
+                List<byte[]> recorded;
                 synchronized (SHAPES) {
-                    shapes = new ArrayList<>(SHAPES);
+                    recorded = new ArrayList<>(SHAPES);
+                }
+                int[] remap = new int[recorded.size()];
+                for (int j = 0; j < recorded.size(); j++) {
+                    byte[] shape = recorded.get(j);
+                    Integer known = ids.get(ByteBuffer.wrap(shape));
+                    if (known == null) {
+                        known = shapes.size();
+                        ids.put(ByteBuffer.wrap(shape), known);
+                        shapes.add(shape);
+                    }
+                    remap[j] = known;
                 }
                 out.writeInt(shapes.size());
                 for (byte[] shape : shapes) {
@@ -366,21 +402,42 @@ public final class ShapeArchive {
                     out.write(shape);
                 }
                 List<Rec> recs = new ArrayList<>();
+                java.util.Set<String> written = new java.util.HashSet<>();
                 for (Rec rec : RECORDS.values()) {
                     if (rec.layout != null && !AMBIGUOUS.contains(rec.layout.key) && KEY_OWNERS.get(rec.layout.key) == rec.block) {
                         recs.add(rec);
+                        written.add(rec.layout.key);
                     }
                 }
-                out.writeInt(recs.size());
+                List<Map.Entry<String, FileBlock>> kept = new ArrayList<>();
+                if (base != null) {
+                    for (Map.Entry<String, FileBlock> entry : base.blocks.entrySet()) {
+                        if (!written.contains(entry.getKey()) && !AMBIGUOUS.contains(entry.getKey())) kept.add(entry);
+                    }
+                }
+                out.writeInt(recs.size() + kept.size());
                 for (Rec rec : recs) {
                     out.writeUTF(rec.layout.key);
                     out.writeLong(rec.layout.signature);
                     out.writeInt(rec.layout.size);
                     for (int i = 0; i < rec.layout.size; i++) {
-                        out.writeInt(rec.shapeA[i]);
-                        out.writeInt(rec.shapeC[i]);
+                        out.writeInt(rec.shapeA[i] < 0 ? -1 : remap[rec.shapeA[i]]);
+                        out.writeInt(rec.shapeC[i] < 0 ? -1 : remap[rec.shapeC[i]]);
                         out.writeInt(rec.sturdy[i]);
                         out.writeByte(rec.full[i]);
+                    }
+                    blocks++;
+                }
+                for (Map.Entry<String, FileBlock> entry : kept) {
+                    FileBlock block = entry.getValue();
+                    out.writeUTF(entry.getKey());
+                    out.writeLong(block.signature);
+                    out.writeInt(block.size);
+                    for (int i = 0; i < block.size; i++) {
+                        out.writeInt(block.shapeA[i]);
+                        out.writeInt(block.shapeC[i]);
+                        out.writeInt(block.sturdy[i]);
+                        out.writeByte(block.full[i]);
                     }
                     blocks++;
                 }
@@ -427,7 +484,7 @@ public final class ShapeArchive {
     }
 
     /** Recomputes every {@link #VERIFY_STEP}th replayed state live and compares the whole cache object. */
-    private static void verify() {
+    private static boolean verify() {
         long start = System.nanoTime();
         List<BlockState> states;
         synchronized (REPLAYED) {
@@ -442,7 +499,7 @@ public final class ShapeArchive {
             VarHandle holder = LateBlockCaches.cacheField();
             if (constructor == null || holder == null) {
                 put("pruefung", "übersprungen (Cache-Klasse nicht zugreifbar)");
-                return;
+                return false;
             }
             for (BlockState state : states) {
                 Object installed = holder.getAcquire((net.minecraft.world.level.block.state.BlockBehaviour.BlockStateBase) state);
@@ -458,7 +515,7 @@ public final class ShapeArchive {
         } catch (Throwable error) {
             put("pruefung", "abgebrochen: " + error);
             LOGGER.warn("[RocketStart] Prüfung des Formen-Archivs abgebrochen", error);
-            return;
+            return false;
         } finally {
             BYPASS.remove();
         }
@@ -467,7 +524,7 @@ public final class ShapeArchive {
         put("pruefungMs", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start));
         if (mismatches == 0) {
             LOGGER.info("[RocketStart] Formen-Archiv geprüft: {} Stichproben ohne Abweichung", checked);
-            return;
+            return true;
         }
         LOGGER.warn("[RocketStart] Formen-Archiv weicht ab ({} von {} Stichproben, z. B. {}). Archiv verworfen, "
                 + "alle Formen werden live neu berechnet", mismatches, checked, first);
@@ -478,6 +535,7 @@ public final class ShapeArchive {
             // The next start re-records anyway when the file is unreadable.
         }
         rebuildAll();
+        return false;
     }
 
     /** Replaces the caches of all archived states with a live computation. */

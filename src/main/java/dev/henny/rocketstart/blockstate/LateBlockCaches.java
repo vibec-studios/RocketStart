@@ -191,6 +191,17 @@ public final class LateBlockCaches {
         }
     }
 
+    /** Waits for the mod-class cache thread without counting it as a user-visible wait (background bookkeeping). */
+    public static void joinModThread(long timeoutMillis) {
+        Thread thread = modThread;
+        if (thread == null || thread == Thread.currentThread()) return;
+        try {
+            thread.join(timeoutMillis);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
     /** Waits for the mod-class caches, e.g. before a level is joined. Without the caches the game is only slower. */
     public static void awaitModCaches(String what) {
         Thread thread = modThread;
@@ -307,7 +318,7 @@ public final class LateBlockCaches {
         return true;
     }
 
-    static boolean isVanillaClass(Block block) {
+    public static boolean isVanillaClass(Block block) {
         return VANILLA_CLASS.get(block.getClass());
     }
 
