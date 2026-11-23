@@ -135,6 +135,14 @@ public final class FastAtlasUpload {
         return rest;
     }
 
+    /**
+     * True if the direct upload is usable for the next atlas (queried by RocketLoad, which then skips its own
+     * multi-frame pre-upload of scratch textures).
+     */
+    public static boolean available() {
+        return enabled() && vanillaBlitShaders();
+    }
+
     /** True if vanilla has no static sprite left to blit. */
     public static boolean onlyAnimated(List<TextureAtlasSprite> sprites, SpriteAccess access) {
         for (TextureAtlasSprite sprite : sprites) {
