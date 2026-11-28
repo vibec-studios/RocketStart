@@ -14,7 +14,8 @@ import net.minecraft.core.Registry;
  * Same result: the loop body ran only for the registered item equal to this one.
  */
 public record SingleItemPredicate(Object item) implements Predicate<Object> {
-    private static final boolean ENABLED = !"false".equalsIgnoreCase(System.getProperty("rocketstart.itemComponentFix"));
+    private static final boolean ENABLED = dev.henny.rocketstart.RocketStart.enabled()
+            && !"false".equalsIgnoreCase(System.getProperty("rocketstart.itemComponentFix"));
 
     private static final java.util.concurrent.atomic.AtomicInteger HITS = new java.util.concurrent.atomic.AtomicInteger();
 

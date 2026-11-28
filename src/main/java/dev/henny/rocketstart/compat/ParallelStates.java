@@ -16,7 +16,8 @@ import org.slf4j.LoggerFactory;
  */
 public final class ParallelStates {
     private static final Logger LOGGER = LoggerFactory.getLogger("RocketStart");
-    private static final boolean ENABLED = !"false".equalsIgnoreCase(System.getProperty("rocketstart.moreCullingParallel"));
+    private static final boolean ENABLED = dev.henny.rocketstart.RocketStart.enabled()
+            && !"false".equalsIgnoreCase(System.getProperty("rocketstart.moreCullingParallel"));
     private static volatile boolean logged;
 
     private ParallelStates() {}
